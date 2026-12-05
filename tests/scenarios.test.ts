@@ -30,6 +30,7 @@ interface ApiErrorBody {
 
 interface HealthBody {
   ok: boolean;
+  commit: string;
   geminiConfigured: boolean;
   modelCascade: string[];
 }
@@ -580,11 +581,15 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
         message: '',
       });
       expect(t1.status).toBe(200);
+      expect(t1.headers['x-commit-sha']).toBe('local');
       expect(t1.body.session.turnCount).toBe(1);
       expect(t1.body.latestTurn.engine).toBe('deterministic-fallback');
 
       const health = await invokeApi<HealthBody>(app, 'GET', '/api/health');
       expect(health.status).toBe(200);
+      expect(health.body.ok).toBe(true);
+      expect(health.body.commit).toBe('local');
+      expect(health.headers['x-commit-sha']).toBe('local');
       expect(health.headers['x-content-type-options']).toBe('nosniff');
       expect(health.headers['x-frame-options']).toBe('DENY');
       expect(health.headers['referrer-policy']).toBe('no-referrer');

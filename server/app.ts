@@ -31,6 +31,11 @@ export interface CreateAppOptions {
   cache?: BoundedTtlCache<CachedTurnPayload>;
 }
 
+function getCommitSha(): string {
+  const sha = process.env.VERCEL_GIT_COMMIT_SHA?.trim();
+  return sha && sha.length > 0 ? sha : 'local';
+}
+
 /** Creates the hardened Express API application. */
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
@@ -42,6 +47,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use(securityHeadersMiddleware);
   app.use('/api', (_req, res, next) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('X-Commit-Sha', getCommitSha());
     next();
   });
   app.use(express.json({ limit: '10kb' }));
@@ -53,6 +59,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
         process.env.GEMINI_API_KEY.trim() !== 'your_gemini_api_key_here'
     );
     res.json({
+      ok: true,
+      commit: getCommitSha(),
       status: 'ok',
       geminiConfigured: hasKey,
       modelCascade: MODEL_CASCADE,
