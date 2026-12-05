@@ -26,7 +26,7 @@
   - **Visual Hints & End-of-Run Summary**: Clicking **`✦ Hints (X/2)`** pulses `"✨ Check Me!"` over the current midpoint star and opens a floating clue card; completing a run renders the **Understanding Summary** with the Understanding Label, `3 checks via halving vs. 6 checks via linear scan` comparison, 3-step trace table, and Next-Step recommendation.
   - **Accessibility**: Semantic landmarks, keyboard navigation (`Escape` to close modals, `Cmd/Ctrl + Enter` to submit), `role="dialog"` / `aria-modal` / `aria-label` attributes, focusable controls, and high-contrast circular value cores.
 - **Backend (`/api/tutor` — Node.js / Express & Vercel Serverless)**:
-  - Powered by `@google/genai` cascading `gemini-3.8-flash` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite` (with an `8000ms` per-request abort timeout and a `[Fallback Mode]` deterministic evaluator if Gemini is unreachable).
+  - Powered by `@google/genai` with **`gemini-3.5-flash-lite`** as the primary model (`maxOutputTokens: 300`, `temperature: 0.3`) cascading to `gemini-3.8-flash` → `gemini-4-hydrogen` (with an `8000ms` per-request abort timeout and a `[Fallback Mode]` deterministic evaluator if Gemini is unreachable).
   - **Security & Guardrails**: Strips invisible/control Unicode characters and `<` / `>` XML delimiters, wraps learner text in `<untrusted_learner_input>` tags, and runs a server-side output-leak guardrail blocking premature reveals (`index 5`, `high = 5`, `mid = 5`, or full 3-step traces) during active hints.
 - **Automated Verification (`Vitest`)**: 27 unit and integration tests covering all evaluation scenarios, HMAC tampering rejection, XML breakout prompt injection defense, model cascade fallback, and output-leak interception.
 

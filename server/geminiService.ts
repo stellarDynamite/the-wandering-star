@@ -98,7 +98,7 @@ const TUTOR_RESPONSE_SCHEMA = {
 export const MODEL_CASCADE: readonly Exclude<
   EngineSource,
   'deterministic-fallback'
->[] = ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+>[] = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen'];
 
 const REQUEST_TIMEOUT_MS = 8000;
 
@@ -427,7 +427,7 @@ export class GeminiTutorAdapter implements LlmAdapter {
             responseMimeType: 'application/json',
             responseSchema: CLASSIFICATION_SCHEMA,
             temperature: 0.3,
-            maxOutputTokens: 350,
+            maxOutputTokens: 300,
             abortSignal: signal,
           };
           if (model === 'gemini-3.8-flash') {
@@ -486,7 +486,7 @@ export class GeminiTutorAdapter implements LlmAdapter {
             responseMimeType: 'application/json',
             responseSchema: TUTOR_RESPONSE_SCHEMA,
             temperature: 0.3,
-            maxOutputTokens: 350,
+            maxOutputTokens: 300,
             abortSignal: signal,
           };
           if (model === 'gemini-3.8-flash') {

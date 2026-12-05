@@ -403,16 +403,16 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
     expect(t2.body.session.hintCount).toBe(2);
   });
 
-  it('Upgrade 3: Cascades gemini-3.8-flash -> gemini-4-hydrogen -> gemini-3.5-flash-lite and resets cleanly', async () => {
+  it('Upgrade 3: Cascades gemini-3.5-flash-lite -> gemini-3.8-flash -> gemini-4-hydrogen and resets cleanly', async () => {
     const modelsCalled: string[] = [];
     const mockClient: GenAiClientLike = {
       models: {
         async generateContent({ model, contents }) {
           modelsCalled.push(model);
-          if (model === 'gemini-3.8-flash') {
+          if (model === 'gemini-3.5-flash-lite') {
             throw new Error('429 rate limit');
           }
-          if (model === 'gemini-4-hydrogen') {
+          if (model === 'gemini-3.8-flash') {
             throw new Error('503 Service Unavailable');
           }
           if (contents.includes('Classify')) {
@@ -445,10 +445,10 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
       message: 'Tell me about Mars',
     });
     expect(t1.status).toBe(200);
-    expect(t1.body.latestTurn.engine).toBe('gemini-3.5-flash-lite');
-    expect(modelsCalled).toContain('gemini-4-hydrogen');
-    expect(modelsCalled).toContain('gemini-3.8-flash');
+    expect(t1.body.latestTurn.engine).toBe('gemini-4-hydrogen');
     expect(modelsCalled).toContain('gemini-3.5-flash-lite');
+    expect(modelsCalled).toContain('gemini-3.8-flash');
+    expect(modelsCalled).toContain('gemini-4-hydrogen');
 
     // Reset via POST /api/tutor { action: 'RESET' }
     const resetRes = await invokeApi<any>(app, 'POST', '/api/tutor', {
@@ -576,9 +576,9 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
       );
       expect(health.body.geminiConfigured).toBe(true);
       expect(health.body.modelCascade).toEqual([
+        'gemini-3.5-flash-lite',
         'gemini-3.8-flash',
         'gemini-4-hydrogen',
-        'gemini-3.5-flash-lite',
       ]);
     } finally {
       if (prev === undefined) {
