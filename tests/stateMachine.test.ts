@@ -183,13 +183,17 @@ describe('State Machine, HMAC Tokens & Security Guards', () => {
     const baseSession = createInitialSession('sec-1');
     const token = signStateToken(baseSession, now);
 
-    // Valid before expiry
+    // Valid before expiry and rejects future expired token & invalid signatures
     expect(verifyStateToken(token, now + 1000)).not.toBeNull();
-    // Expired after TOKEN_TTL_MS
     expect(verifyStateToken(token, now + TOKEN_TTL_MS + 1)).toBeNull();
-    // Different-length signature fails timingSafeEqual safely
     const [payload, sig] = token.split('.');
     expect(verifyStateToken(`${payload}.${sig.slice(0, -4)}`)).toBeNull();
+
+    // Unknown extra JSON key rejection in token schema (even if correctly decoded)
+    const rawParsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    rawParsed.extraAdminFlag = true;
+    const extraKeyPayload = Buffer.from(JSON.stringify(rawParsed)).toString('base64url');
+    expect(verifyStateToken(`${extraKeyPayload}.${sig}`, now + 1000)).toBeNull();
 
     // Monotonic turn validation rejects skipping turnCount > +1 or reverting to active
     const turn1 = { ...baseSession, turnCount: 1 };

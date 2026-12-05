@@ -9,19 +9,19 @@ import { TutorBrainDrawer } from './TutorBrainDrawer';
 export type StarMoveStep = TurnTraceStep;
 
 interface LyraTutorPanelProps {
-  messages: ChatMessage[];
-  steps: TurnTraceStep[];
-  hasFrozenStars: boolean;
-  input: string;
-  onChangeInput: (val: string) => void;
-  onSubmitInput: () => void;
-  onSubmitStarPath: () => void;
-  onRekindleLast: () => void;
-  onRekindleAll: () => void;
-  status: RunStatus;
-  turnCount: number;
-  isLoading: boolean;
-  hasSignedToken: boolean;
+  readonly messages: readonly ChatMessage[];
+  readonly steps: readonly TurnTraceStep[];
+  readonly hasFrozenStars: boolean;
+  readonly input: string;
+  readonly onChangeInput: (val: string) => void;
+  readonly onSubmitInput: () => void;
+  readonly onSubmitStarPath: () => void;
+  readonly onRekindleLast: () => void;
+  readonly onRekindleAll: () => void;
+  readonly status: RunStatus;
+  readonly turnCount: number;
+  readonly isLoading: boolean;
+  readonly hasSignedToken: boolean;
 }
 
 const ACTION_LABELS: Record<AllowedAction, string> = {

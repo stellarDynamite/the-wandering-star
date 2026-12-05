@@ -33,86 +33,86 @@ export type EngineSource =
 export type TutorActionType = 'SUBMIT' | 'SHOW_SOLUTION' | 'RESET' | 'HINT' | 'hint';
 
 export interface StructuredTutorOutput {
-  classification: Classification;
-  detected_misconception: string;
-  tutor_message: string;
-  next_step_recommendation: string;
+  readonly classification: Classification;
+  readonly detected_misconception: string;
+  readonly tutor_message: string;
+  readonly next_step_recommendation: string;
 }
 
 export interface WorkedStep {
-  iteration: number;
-  low: number;
-  high: number;
-  mid: number;
-  arrMid: number;
-  comparison: string;
-  update: string;
+  readonly iteration: number;
+  readonly low: number;
+  readonly high: number;
+  readonly mid: number;
+  readonly arrMid: number;
+  readonly comparison: string;
+  readonly update: string;
 }
 
 export interface TurnTraceStep {
-  iteration: number;
-  low: number;
-  high: number;
-  mid: number;
-  value: number;
-  direction: 'HIGHER' | 'LOWER' | 'AWAKEN';
-  nextLow: number;
-  nextHigh: number;
-  label: string;
+  readonly iteration: number;
+  readonly low: number;
+  readonly high: number;
+  readonly mid: number;
+  readonly value: number;
+  readonly direction: 'HIGHER' | 'LOWER' | 'AWAKEN';
+  readonly nextLow: number;
+  readonly nextHigh: number;
+  readonly label: string;
 }
 
 export interface ChatMessage {
-  id: string;
-  role: 'learner' | 'tutor';
-  content: string;
-  turn: number;
-  action?: AllowedAction;
-  classification?: Classification;
-  detectedMisconception?: string;
-  engine?: EngineSource;
-  timestamp: string;
+  readonly id: string;
+  readonly role: 'learner' | 'tutor';
+  readonly content: string;
+  readonly turn: number;
+  readonly action?: AllowedAction;
+  readonly classification?: Classification;
+  readonly detectedMisconception?: string;
+  readonly engine?: EngineSource;
+  readonly timestamp: string;
 }
 
 export interface RunSummary {
-  understandingLabel: UnderstandingLevel;
-  rationale: string;
-  nextStepRecommendation: string;
-  solutionRevealed: boolean;
-  workedSolution: WorkedStep[] | null;
-  finalResultText: string;
+  readonly understandingLabel: UnderstandingLevel;
+  readonly rationale: string;
+  readonly nextStepRecommendation: string;
+  readonly solutionRevealed: boolean;
+  readonly workedSolution: readonly WorkedStep[] | null;
+  readonly finalResultText: string;
 }
 
 export interface TutorSessionState {
-  sessionId: string;
-  turnCount: number;
-  hintCount: number;
-  clarificationUsed: boolean;
-  status: RunStatus;
-  messages: ChatMessage[];
-  summary: RunSummary | null;
-  observedGaps: string[];
+  readonly sessionId: string;
+  readonly turnCount: number;
+  readonly hintCount: number;
+  readonly clarificationUsed: boolean;
+  readonly status: RunStatus;
+  readonly messages: readonly ChatMessage[];
+  readonly summary: RunSummary | null;
+  readonly observedGaps: readonly string[];
 }
 
 export interface TutorRequest {
-  stateToken?: string;
-  message?: string;
-  action?: TutorActionType;
-  low?: number;
-  high?: number;
-  selectedIndex?: number | null;
+  readonly stateToken?: string;
+  readonly message?: string;
+  readonly action?: TutorActionType;
+  readonly low?: number;
+  readonly high?: number;
+  readonly selectedIndex?: number | null;
 }
 
 export interface InitRunResponse {
-  session: TutorSessionState;
-  stateToken: string;
+  readonly session: TutorSessionState;
+  readonly stateToken: string;
 }
 
 export interface TutorResponse {
-  session: TutorSessionState;
-  stateToken: string;
-  latestTurn: {
-    allowedAction: AllowedAction;
-    structured: StructuredTutorOutput;
-    engine: EngineSource;
+  readonly session: TutorSessionState;
+  readonly stateToken: string;
+  readonly latestTurn: {
+    readonly allowedAction: AllowedAction;
+    readonly structured: StructuredTutorOutput;
+    readonly engine: EngineSource;
   };
 }

@@ -588,6 +588,9 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
       expect(health.headers['x-content-type-options']).toBe('nosniff');
       expect(health.headers['x-frame-options']).toBe('DENY');
       expect(health.headers['referrer-policy']).toBe('no-referrer');
+      expect(health.headers['cross-origin-opener-policy']).toBe('same-origin');
+      expect(health.headers['content-type']).toContain('application/json');
+      expect(health.headers['x-powered-by']).toBeUndefined();
       expect(JSON.stringify(health.body)).not.toContain(
         'super-secret-test-key-xyz'
       );

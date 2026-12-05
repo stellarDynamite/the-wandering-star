@@ -41,7 +41,7 @@ export const MODEL_CASCADE: readonly Exclude<
   'gemini-3.8-flash' | 'gemini-4-hydrogen' | 'deterministic-fallback'
 >[] = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 
-const REQUEST_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = 7000;
 const FAST_GEN_CONFIG = {
   temperature: 0.3,
   maxOutputTokens: 200,
@@ -269,6 +269,111 @@ export class GeminiTutorAdapter implements LlmAdapter {
   }
 }
 
+interface TurnResolution {
+  plan: TransitionPlan;
+  structured: StructuredTutorOutput;
+  engine: EngineSource;
+  detectedMisconception: string;
+}
+
+const NO_GAP_CLASSIFICATIONS = new Set<Classification>([
+  'CORRECT',
+  'SHOW_SOLUTION',
+  'CLARIFICATION_NEEDED',
+  'AMBIGUOUS_FRAGMENT',
+]);
+
+function collectUpdatedGaps(
+  priorGaps: readonly string[],
+  detectedMisconception: string,
+  classification: Classification
+): string[] {
+  const next = [...priorGaps];
+  if (
+    detectedMisconception &&
+    detectedMisconception !== 'None' &&
+    !NO_GAP_CLASSIFICATIONS.has(classification)
+  ) {
+    next.push(detectedMisconception);
+  }
+  return next;
+}
+
+async function resolveTurnViaAdapter(params: {
+  session: TutorSessionState;
+  rawInput: string;
+  action: 'SUBMIT' | 'SHOW_SOLUTION' | 'HINT';
+  adapter: LlmAdapter;
+}): Promise<TurnResolution> {
+  const { session, rawInput, action, adapter } = params;
+  let initialClassification: Classification;
+  let classifyEngine: EngineSource = 'deterministic-fallback';
+  let detectedMisconception: string;
+  let plan: TransitionPlan;
+
+  if (action === 'HINT') {
+    plan = computeHintTransition(session);
+    initialClassification = plan.effectiveClassification;
+    detectedMisconception =
+      session.observedGaps[session.observedGaps.length - 1] ??
+      (plan.nextHintCount === 1
+        ? 'Requested Socratic Hint 1 before tracing the first midpoint.'
+        : 'Requested Socratic Hint 2 for the next bound update and midpoint.');
+  } else if (action === 'SHOW_SOLUTION') {
+    initialClassification = 'SHOW_SOLUTION';
+    detectedMisconception = 'None';
+    plan = computeTransition(session, initialClassification);
+  } else {
+    const classified = await adapter.classifyInput(rawInput, session);
+    initialClassification = classified.classification;
+    detectedMisconception = classified.detected_misconception;
+    classifyEngine = classified.engine;
+    plan = computeTransition(session, initialClassification);
+  }
+
+  const tempGaps = collectUpdatedGaps(
+    session.observedGaps,
+    detectedMisconception,
+    plan.effectiveClassification
+  );
+  const generated = await adapter.generateTurnResponse({
+    rawInput: action === 'SHOW_SOLUTION' && !rawInput.trim() ? 'Show Solution' : rawInput,
+    state: session,
+    plan,
+    detectedMisconception,
+    observedGaps: tempGaps,
+  });
+
+  const safeMessage = enforceTutorOutputGuardrails(
+    generated.output.tutor_message,
+    plan,
+    detectedMisconception,
+    tempGaps
+  );
+  const structured: StructuredTutorOutput = {
+    ...generated.output,
+    classification: plan.effectiveClassification,
+    tutor_message: safeMessage,
+    next_step_recommendation:
+      plan.nextStatus === 'ENDED' ? generated.output.next_step_recommendation?.trim() || '' : '',
+  };
+  const engine =
+    generated.engine !== 'deterministic-fallback' ? generated.engine : classifyEngine;
+
+  return { plan, structured, engine, detectedMisconception };
+}
+
+function formatLearnerHistoryLabel(
+  action: 'SUBMIT' | 'SHOW_SOLUTION' | 'HINT',
+  sanitizedDisplay: string,
+  selectedIndex: number | null
+): string {
+  if (action === 'SHOW_SOLUTION' && !sanitizedDisplay) return '[Requested Show Solution]';
+  if (action === 'HINT' && !sanitizedDisplay) return 'I need a hint';
+  if (sanitizedDisplay) return sanitizedDisplay;
+  return selectedIndex !== null ? `[Inspected Star ${selectedIndex}]` : '[Empty submission]';
+}
+
 /** Processes one tutor turn with pre-seeded cache fast-path and deterministic rules. */
 export async function processTutorTurn(params: {
   session: TutorSessionState;
@@ -305,160 +410,72 @@ export async function processTutorTurn(params: {
     normalizedText,
   });
   const cached = cache?.get(cacheKey);
+  const resolved: TurnResolution = cached
+    ? {
+        ...cached,
+        plan: {
+          ...cached.plan,
+          nextClarificationUsed: session.clarificationUsed || cached.plan.nextClarificationUsed,
+        },
+      }
+    : await resolveTurnViaAdapter({ session, rawInput, action, adapter });
 
-  let plan: TransitionPlan;
-  let structured: StructuredTutorOutput;
-  let engine: EngineSource;
-  let detectedMisconception: string;
+  if (!cached) cache?.set(cacheKey, resolved);
 
-  if (cached) {
-    plan = {
-      ...cached.plan,
-      nextClarificationUsed:
-        session.clarificationUsed || cached.plan.nextClarificationUsed,
-    };
-    structured = cached.structured;
-    engine = cached.engine;
-    detectedMisconception = cached.detectedMisconception;
-  } else {
-    let initialClassification: Classification;
-    let classifyEngine: EngineSource = 'deterministic-fallback';
-
-    if (action === 'HINT') {
-      plan = computeHintTransition(session);
-      initialClassification = plan.effectiveClassification;
-      detectedMisconception =
-        session.observedGaps[session.observedGaps.length - 1] ??
-        (plan.nextHintCount === 1
-          ? 'Requested Socratic Hint 1 before tracing the first midpoint.'
-          : 'Requested Socratic Hint 2 for the next bound update and midpoint.');
-    } else if (action === 'SHOW_SOLUTION') {
-      initialClassification = 'SHOW_SOLUTION';
-      detectedMisconception = 'None';
-      plan = computeTransition(session, initialClassification);
-    } else {
-      const classified = await adapter.classifyInput(rawInput, session);
-      initialClassification = classified.classification;
-      detectedMisconception = classified.detected_misconception;
-      classifyEngine = classified.engine;
-      plan = computeTransition(session, initialClassification);
-    }
-
-    const tempGaps = [...session.observedGaps];
-    if (
-      detectedMisconception &&
-      detectedMisconception !== 'None' &&
-      !['CORRECT', 'SHOW_SOLUTION', 'CLARIFICATION_NEEDED', 'AMBIGUOUS_FRAGMENT'].includes(
-        plan.effectiveClassification
-      )
-    ) {
-      tempGaps.push(detectedMisconception);
-    }
-
-    const generated = await adapter.generateTurnResponse({
-      rawInput:
-        action === 'SHOW_SOLUTION' && !rawInput.trim() ? 'Show Solution' : rawInput,
-      state: session,
-      plan,
-      detectedMisconception,
-      observedGaps: tempGaps,
-    });
-
-    const safeMessage = enforceTutorOutputGuardrails(
-      generated.output.tutor_message,
-      plan,
-      detectedMisconception,
-      tempGaps
-    );
-    structured = {
-      ...generated.output,
-      classification: plan.effectiveClassification,
-      tutor_message: safeMessage,
-      next_step_recommendation:
-        plan.nextStatus === 'ENDED'
-          ? generated.output.next_step_recommendation?.trim() || ''
-          : '',
-    };
-    engine =
-      generated.engine !== 'deterministic-fallback'
-        ? generated.engine
-        : classifyEngine;
-
-    cache?.set(cacheKey, {
-      plan,
-      structured,
-      engine,
-      detectedMisconception,
-    });
-  }
-
-  const nextObservedGaps = [...session.observedGaps];
-  if (
-    detectedMisconception &&
-    detectedMisconception !== 'None' &&
-    !['CORRECT', 'SHOW_SOLUTION', 'CLARIFICATION_NEEDED', 'AMBIGUOUS_FRAGMENT'].includes(
-      plan.effectiveClassification
-    )
-  ) {
-    nextObservedGaps.push(detectedMisconception);
-  }
-
-  const sanitizedDisplay = sanitizeLearnerInput(rawInput);
-  const learnerContent =
-    action === 'SHOW_SOLUTION' && !sanitizedDisplay
-      ? '[Requested Show Solution]'
-      : action === 'HINT' && !sanitizedDisplay
-        ? 'I need a hint'
-        : sanitizedDisplay ||
-          (selectedIndex !== null
-            ? `[Inspected Star ${selectedIndex}]`
-            : '[Empty submission]');
-
+  const nextObservedGaps = collectUpdatedGaps(
+    session.observedGaps,
+    resolved.detectedMisconception,
+    resolved.plan.effectiveClassification
+  );
+  const learnerContent = formatLearnerHistoryLabel(
+    action,
+    sanitizeLearnerInput(rawInput),
+    selectedIndex
+  );
   const nowIso = new Date().toISOString();
   const updatedMessages = [
     ...session.messages,
     {
-      id: `msg-${plan.nextTurnCount}-learner-${Date.now()}`,
+      id: `msg-${resolved.plan.nextTurnCount}-learner-${Date.now()}`,
       role: 'learner' as const,
       content: learnerContent,
-      turn: plan.nextTurnCount,
+      turn: resolved.plan.nextTurnCount,
       timestamp: nowIso,
     },
     {
-      id: `msg-${plan.nextTurnCount}-tutor-${Date.now()}`,
+      id: `msg-${resolved.plan.nextTurnCount}-tutor-${Date.now()}`,
       role: 'tutor' as const,
-      content: structured.tutor_message,
-      turn: plan.nextTurnCount,
-      action: plan.allowedAction,
-      classification: structured.classification,
-      detectedMisconception: structured.detected_misconception,
-      engine,
+      content: resolved.structured.tutor_message,
+      turn: resolved.plan.nextTurnCount,
+      action: resolved.plan.allowedAction,
+      classification: resolved.structured.classification,
+      detectedMisconception: resolved.structured.detected_misconception,
+      engine: resolved.engine,
       timestamp: nowIso,
     },
   ];
-
   const summary = buildRunSummary(
-    plan,
+    resolved.plan,
     nextObservedGaps,
-    structured.next_step_recommendation
+    resolved.structured.next_step_recommendation
   );
 
   return {
     updatedSession: {
       sessionId: session.sessionId,
-      turnCount: plan.nextTurnCount,
-      hintCount: plan.nextHintCount,
-      clarificationUsed: plan.nextClarificationUsed,
-      status: plan.nextStatus,
+      turnCount: resolved.plan.nextTurnCount,
+      hintCount: resolved.plan.nextHintCount,
+      clarificationUsed: resolved.plan.nextClarificationUsed,
+      status: resolved.plan.nextStatus,
       messages: updatedMessages,
       summary,
       observedGaps: nextObservedGaps,
     },
-    plan,
+    plan: resolved.plan,
     structured: {
-      ...structured,
+      ...resolved.structured,
       next_step_recommendation: summary?.nextStepRecommendation ?? '',
     },
-    engine,
+    engine: resolved.engine,
   };
 }

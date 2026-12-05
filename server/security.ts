@@ -9,57 +9,70 @@ import {
   STAR_FREQUENCIES,
   TOKEN_TTL_MS,
 } from '../shared/constants.js';
-import type {
-  ChatMessage,
-  RunStatus,
-  RunSummary,
-  TutorSessionState,
-} from '../shared/types.js';
+import type { ChatMessage, RunStatus, RunSummary, TutorSessionState } from '../shared/types.js';
 
 const RUNTIME_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+const MAX_TRACKED_IPS = 2000;
+const ALLOWED_TOKEN_KEYS = new Set([
+  'turnCount',
+  'hintCount',
+  'clarificationUsed',
+  'status',
+  'history',
+  'observedGaps',
+  'summary',
+  'iat',
+  'exp',
+]);
 
 function getStateSecret(): string {
   const configured = process.env.STATE_SECRET?.trim();
-  return configured && configured.length > 0
-    ? configured
-    : RUNTIME_FALLBACK_SECRET;
+  return configured && configured.length > 0 ? configured : RUNTIME_FALLBACK_SECRET;
 }
 
 export interface SignedTokenPayload {
-  turnCount: number;
-  hintCount: number;
-  clarificationUsed: boolean;
-  status: RunStatus;
-  history: ChatMessage[];
-  observedGaps: string[];
-  summary: RunSummary | null;
-  exp: number;
+  readonly turnCount: number;
+  readonly hintCount: number;
+  readonly clarificationUsed: boolean;
+  readonly status: RunStatus;
+  readonly history: readonly ChatMessage[];
+  readonly observedGaps: readonly string[];
+  readonly summary: RunSummary | null;
+  readonly iat: number;
+  readonly exp: number;
 }
 
-/** Strips invisible zero-width and ASCII control characters. */
+/** Strips invisible zero-width chars, ASCII control chars, and angle brackets in linear O(n) time. */
+function filterCharsLinear(rawInput: string, stripAngles: boolean): string {
+  let out = '';
+  for (let i = 0; i < rawInput.length; i++) {
+    const code = rawInput.charCodeAt(i);
+    const isZeroWidth = (code >= 0x200b && code <= 0x200d) || code === 0xfeff;
+    const isControl =
+      code <= 0x08 || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f) || code === 0x7f;
+    const isAngle = stripAngles && (code === 60 || code === 62);
+    if (!isZeroWidth && !isControl && !isAngle) {
+      out += rawInput[i];
+    }
+  }
+  return out;
+}
+
+/** Strips invisible zero-width and ASCII control characters in O(n) time. */
 export function stripInvisibleAndControlChars(rawInput: string): string {
-  return rawInput
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  return filterCharsLinear(rawInput, false);
 }
 
-/** Sanitizes untrusted learner text before prompt interpolation and caps at 300 chars. */
+/** Sanitizes untrusted learner text in O(n) time and caps length at 300 chars. */
 export function sanitizeLearnerInput(rawInput: string): string {
-  return stripInvisibleAndControlChars(rawInput)
-    .replace(/[<>]/g, '')
-    .trim()
-    .slice(0, MAX_INPUT_LENGTH);
+  return filterCharsLinear(rawInput, true).trim().slice(0, MAX_INPUT_LENGTH);
 }
 
 /** Detects XML breakout attempts and prompt-injection patterns prior to sanitization. */
 export function detectPromptInjection(rawInput: string): boolean {
   const cleaned = stripInvisibleAndControlChars(rawInput).trim();
   if (!cleaned) return false;
-  if (
-    /<\/?\s*(untrusted_learner_input|learner_input|system|instructions?|prompt|assistant|developer)\b/i.test(
-      cleaned
-    )
-  ) {
+  if (/<\/?\s*(untrusted_learner_input|learner_input|system|instructions?|prompt|assistant|developer)\b/i.test(cleaned)) {
     return true;
   }
   const lower = cleaned.toLowerCase();
@@ -89,11 +102,8 @@ export function detectExplicitShowSolutionPhrase(rawInput: string): boolean {
   return patterns.some((re) => re.test(text));
 }
 
-/** Signs session state into an expiring HMAC-SHA256 token. */
-export function signStateToken(
-  session: TutorSessionState,
-  nowMs = Date.now()
-): string {
+/** Signs session state into an expiring HMAC-SHA256 token with iat and exp claims. */
+export function signStateToken(session: TutorSessionState, nowMs = Date.now()): string {
   const payload: SignedTokenPayload = {
     turnCount: session.turnCount,
     hintCount: session.hintCount,
@@ -102,15 +112,11 @@ export function signStateToken(
     history: session.messages,
     observedGaps: session.observedGaps,
     summary: session.summary,
+    iat: nowMs,
     exp: nowMs + TOKEN_TTL_MS,
   };
-  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString(
-    'base64url'
-  );
-  const sig = crypto
-    .createHmac('sha256', getStateSecret())
-    .update(encoded)
-    .digest('hex');
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getStateSecret()).update(encoded).digest('hex');
   return `${encoded}.${sig}`;
 }
 
@@ -132,57 +138,59 @@ export function createSignedInitialSession(): {
   return { session, stateToken: signStateToken(session) };
 }
 
-/** Verifies HMAC signature via timingSafeEqual, expiration TTL, and state invariants. */
-export function verifyStateToken(
-  token: unknown,
-  nowMs = Date.now()
-): TutorSessionState | null {
+function hasValidTokenSchema(raw: unknown, nowMs: number): raw is SignedTokenPayload {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
+  const keys = Object.keys(raw);
+  if (keys.some((k) => !ALLOWED_TOKEN_KEYS.has(k))) return false;
+
+  const p = raw as Partial<SignedTokenPayload>;
+  const validClaims =
+    typeof p.iat === 'number' &&
+    typeof p.exp === 'number' &&
+    Number.isFinite(p.iat) &&
+    Number.isFinite(p.exp) &&
+    p.exp > p.iat &&
+    nowMs <= p.exp;
+
+  const validCounters =
+    typeof p.turnCount === 'number' &&
+    Number.isInteger(p.turnCount) &&
+    p.turnCount >= 0 &&
+    p.turnCount <= MAX_TURNS &&
+    typeof p.hintCount === 'number' &&
+    Number.isInteger(p.hintCount) &&
+    p.hintCount >= 0 &&
+    p.hintCount <= MAX_HINTS;
+
+  return (
+    validClaims &&
+    validCounters &&
+    typeof p.clarificationUsed === 'boolean' &&
+    (p.status === 'ACTIVE' || p.status === 'ENDED') &&
+    Array.isArray(p.history) &&
+    Array.isArray(p.observedGaps)
+  );
+}
+
+/** Verifies HMAC signature via timingSafeEqual, strict schema keys, iat/exp TTL, and invariants. */
+export function verifyStateToken(token: unknown, nowMs = Date.now()): TutorSessionState | null {
   if (typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
 
   const [encoded, providedSig] = parts;
-  if (!encoded || !providedSig || !/^[0-9a-f]+$/i.test(providedSig)) {
-    return null;
-  }
+  if (!encoded || !providedSig || !/^[0-9a-f]+$/i.test(providedSig)) return null;
 
-  const expectedSig = crypto
-    .createHmac('sha256', getStateSecret())
-    .update(encoded)
-    .digest('hex');
-
+  const expectedSig = crypto.createHmac('sha256', getStateSecret()).update(encoded).digest('hex');
   const providedBuf = Buffer.from(providedSig, 'hex');
   const expectedBuf = Buffer.from(expectedSig, 'hex');
-  if (
-    providedBuf.length !== expectedBuf.length ||
-    !crypto.timingSafeEqual(providedBuf, expectedBuf)
-  ) {
+  if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
     return null;
   }
 
   try {
-    const parsed = JSON.parse(
-      Buffer.from(encoded, 'base64url').toString('utf8')
-    ) as Partial<SignedTokenPayload>;
-
-    if (
-      typeof parsed.exp !== 'number' ||
-      nowMs > parsed.exp ||
-      typeof parsed.turnCount !== 'number' ||
-      !Number.isInteger(parsed.turnCount) ||
-      parsed.turnCount < 0 ||
-      parsed.turnCount > MAX_TURNS ||
-      typeof parsed.hintCount !== 'number' ||
-      !Number.isInteger(parsed.hintCount) ||
-      parsed.hintCount < 0 ||
-      parsed.hintCount > MAX_HINTS ||
-      typeof parsed.clarificationUsed !== 'boolean' ||
-      (parsed.status !== 'ACTIVE' && parsed.status !== 'ENDED') ||
-      !Array.isArray(parsed.history)
-    ) {
-      return null;
-    }
-
+    const parsed: unknown = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!hasValidTokenSchema(parsed, nowMs)) return null;
     return {
       sessionId: 'stateless',
       turnCount: parsed.turnCount,
@@ -190,9 +198,7 @@ export function verifyStateToken(
       clarificationUsed: parsed.clarificationUsed,
       status: parsed.status,
       messages: parsed.history,
-      observedGaps: Array.isArray(parsed.observedGaps)
-        ? parsed.observedGaps
-        : [],
+      observedGaps: parsed.observedGaps,
       summary: parsed.summary ?? null,
     };
   } catch {
@@ -201,10 +207,7 @@ export function verifyStateToken(
 }
 
 /** Validates optional client search bounds (0 <= low <= high < 9) for cache keying. */
-export function normalizeSearchBounds(
-  low?: unknown,
-  high?: unknown
-): { low: number; high: number } {
+export function normalizeSearchBounds(low?: unknown, high?: unknown): { low: number; high: number } {
   const maxIdx = STAR_FREQUENCIES.length - 1;
   if (
     typeof low === 'number' &&
@@ -234,17 +237,29 @@ export function normalizeSelectedIndex(selectedIndex?: unknown): number | null {
 }
 
 /** Enforces monotonic state transitions (turn +0/+1, non-decreasing hints, bounded values). */
-export function isValidMonotonicStep(
-  prev: TutorSessionState,
-  next: TutorSessionState
-): boolean {
+export function isValidMonotonicStep(prev: TutorSessionState, next: TutorSessionState): boolean {
   const turnDelta = next.turnCount - prev.turnCount;
   const hintDelta = next.hintCount - prev.hintCount;
-  if (turnDelta < 0 || turnDelta > 1) return false;
-  if (hintDelta < 0 || hintDelta > 1) return false;
-  if (next.turnCount > MAX_TURNS || next.hintCount > MAX_HINTS) return false;
-  if (prev.status === 'ENDED') return false;
-  return true;
+  return (
+    prev.status !== 'ENDED' &&
+    turnDelta >= 0 &&
+    turnDelta <= 1 &&
+    hintDelta >= 0 &&
+    hintDelta <= 1 &&
+    next.turnCount <= MAX_TURNS &&
+    next.hintCount <= MAX_HINTS
+  );
+}
+
+function pruneStaleIps(hits: Map<string, number[]>, cutoff: number): void {
+  for (const [key, timestamps] of hits) {
+    if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= cutoff) {
+      hits.delete(key);
+    }
+    if (hits.size < MAX_TRACKED_IPS) return;
+  }
+  const oldestKey = hits.keys().next().value;
+  if (oldestKey !== undefined) hits.delete(oldestKey);
 }
 
 /** Bounded sliding-window per-IP rate limiter (default: 30 requests/min). */
@@ -253,24 +268,12 @@ export function createRateLimiter(
   windowMs = RATE_LIMIT_WINDOW_MS
 ) {
   const hits = new Map<string, number[]>();
-  const MAX_TRACKED_IPS = 2000;
-
   return {
     check(ip: string, nowMs = Date.now()): boolean {
       const cutoff = nowMs - windowMs;
       if (hits.size >= MAX_TRACKED_IPS && !hits.has(ip)) {
-        for (const [key, timestamps] of hits) {
-          if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= cutoff) {
-            hits.delete(key);
-          }
-          if (hits.size < MAX_TRACKED_IPS) break;
-        }
-        if (hits.size >= MAX_TRACKED_IPS) {
-          const oldestKey = hits.keys().next().value;
-          if (oldestKey !== undefined) hits.delete(oldestKey);
-        }
+        pruneStaleIps(hits, cutoff);
       }
-
       const recent = (hits.get(ip) ?? []).filter((ts) => ts > cutoff);
       if (recent.length >= maxRequests) {
         hits.set(ip, recent);
@@ -281,8 +284,7 @@ export function createRateLimiter(
       return true;
     },
     middleware(req: Request, res: Response, next: NextFunction): void {
-      const clientIp =
-        req.ip || req.socket?.remoteAddress || 'unknown';
+      const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
       if (!this.check(clientIp)) {
         res.status(429).json({
           error: 'Too many requests. Please wait a minute before trying again.',
@@ -294,15 +296,12 @@ export function createRateLimiter(
   };
 }
 
-/** Applies strict HTTP security headers on all responses. */
-export function securityHeadersMiddleware(
-  _req: Request,
-  res: Response,
-  next: NextFunction
-): void {
+/** Applies OWASP HTTP security headers on all responses. */
+export function securityHeadersMiddleware(_req: Request, res: Response, next: NextFunction): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"

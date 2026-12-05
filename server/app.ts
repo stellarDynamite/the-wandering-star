@@ -34,11 +34,16 @@ export interface CreateAppOptions {
 /** Creates the hardened Express API application. */
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
+  app.disable('x-powered-by');
   const adapter = options.adapter ?? new GeminiTutorAdapter();
   const cache = options.cache ?? createPreseededTutorCache();
   const limiter = createRateLimiter(options.rateLimitMax);
 
   app.use(securityHeadersMiddleware);
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    next();
+  });
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -151,7 +156,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       res.json(payload);
     } catch {
       res.status(500).json({
-        error: 'Unable to process turn right now. Please try again.',
+        error: 'Unable to process tutor request',
       });
     }
   };
