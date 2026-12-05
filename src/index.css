@@ -1,0 +1,163 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    background-color: #090D1F;
+    color: #F5EFE0;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .font-pixel {
+    font-family: 'Silkscreen', 'JetBrains Mono', monospace;
+  }
+
+  .font-cinzel {
+    font-family: 'Cinzel', Georgia, serif;
+  }
+}
+
+@keyframes twinkleStar {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes floatSlow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes reticleSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pixieDustFall {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 16px) scale(0.25) rotate(65deg);
+  }
+}
+
+@keyframes burningHaloPulse {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 8px rgba(244, 216, 154, 0.45));
+  }
+  50% {
+    filter: drop-shadow(0 0 18px rgba(244, 216, 154, 0.85));
+  }
+}
+
+@keyframes rekindleThawShimmer {
+  0% {
+    transform: scale(0.85);
+    filter: drop-shadow(0 0 22px rgba(244, 216, 154, 0.95));
+  }
+  60% {
+    transform: scale(1.12);
+    filter: drop-shadow(0 0 24px rgba(251, 191, 36, 0.85));
+  }
+  100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 10px rgba(244, 216, 154, 0.5));
+  }
+}
+
+@keyframes stardustFloatGentle {
+  0%,
+  100% {
+    transform: translateY(0) scale(0.95);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(-10px) scale(1.2);
+    opacity: 1;
+  }
+}
+
+@keyframes tooltipPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes guideHaloPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.75), 0 0 32px rgba(244, 216, 154, 0.45);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(56, 189, 248, 0.95), 0 0 46px rgba(244, 216, 154, 0.8);
+    transform: scale(1.06);
+  }
+}
+
+.animate-twinkle {
+  animation: twinkleStar 3.8s ease-in-out infinite;
+}
+
+.animate-float-slow {
+  animation: floatSlow 5s ease-in-out infinite;
+}
+
+.animate-reticle {
+  animation: reticleSpin 16s linear infinite;
+}
+
+.animate-pixie {
+  animation: pixieDustFall 600ms ease-out forwards;
+}
+
+.animate-burning {
+  animation: burningHaloPulse 2.4s ease-in-out infinite;
+}
+
+.animate-rekindle {
+  animation: rekindleThawShimmer 0.85s ease-out;
+}
+
+.animate-stardust-float {
+  animation: stardustFloatGentle 3.2s ease-in-out infinite;
+}
+
+.animate-tooltip-pop {
+  animation: tooltipPopIn 0.16s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-guide-halo {
+  animation: guideHaloPulse 1.4s ease-in-out infinite;
+}
