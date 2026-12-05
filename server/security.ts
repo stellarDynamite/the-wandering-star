@@ -220,6 +220,19 @@ export function normalizeSearchBounds(
   return { low: 0, high: maxIdx };
 }
 
+/** Validates an optional star index (0..8) for deterministic button cache keying. */
+export function normalizeSelectedIndex(selectedIndex?: unknown): number | null {
+  if (
+    typeof selectedIndex === 'number' &&
+    Number.isInteger(selectedIndex) &&
+    selectedIndex >= 0 &&
+    selectedIndex < STAR_FREQUENCIES.length
+  ) {
+    return selectedIndex;
+  }
+  return null;
+}
+
 /** Enforces monotonic state transitions (turn +0/+1, non-decreasing hints, bounded values). */
 export function isValidMonotonicStep(
   prev: TutorSessionState,

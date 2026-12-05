@@ -415,17 +415,16 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
     expect(t2.body.session.hintCount).toBe(2);
   });
 
-  it('Upgrade 3: Cascades gemini-3.5-flash-lite -> gemini-3.8-flash -> gemini-4-hydrogen and resets cleanly', async () => {
+  it('Upgrade 3: Cascades gemini-3.5-flash-lite -> gemini-2.5-flash-lite with minimal thinking & concise prompts, and resets cleanly', async () => {
     const modelsCalled: string[] = [];
+    const seenConfigs: Array<Record<string, unknown>> = [];
     const mockClient: GenAiClientLike = {
       models: {
-        async generateContent({ model, contents }) {
+        async generateContent({ model, contents, config }) {
           modelsCalled.push(model);
+          seenConfigs.push(config);
           if (model === 'gemini-3.5-flash-lite') {
             throw new Error('429 rate limit');
-          }
-          if (model === 'gemini-3.8-flash') {
-            throw new Error('503 Service Unavailable');
           }
           if (contents.includes('Classify')) {
             return {
@@ -457,10 +456,13 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
       message: 'Tell me about Mars',
     });
     expect(t1.status).toBe(200);
-    expect(t1.body.latestTurn.engine).toBe('gemini-4-hydrogen');
+    expect(t1.body.latestTurn.engine).toBe('gemini-2.5-flash-lite');
     expect(modelsCalled).toContain('gemini-3.5-flash-lite');
-    expect(modelsCalled).toContain('gemini-3.8-flash');
-    expect(modelsCalled).toContain('gemini-4-hydrogen');
+    expect(modelsCalled).toContain('gemini-2.5-flash-lite');
+    expect(seenConfigs[0].maxOutputTokens).toBe(200);
+    expect(seenConfigs[0].temperature).toBe(0.3);
+    expect(seenConfigs[0].thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(String(seenConfigs[0].systemInstruction).length).toBeLessThan(720);
 
     // Reset via POST /api/tutor { action: 'RESET' }
     const resetRes = await invokeApi<InitRunResponse>(app, 'POST', '/api/tutor', {
@@ -592,8 +594,7 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
       expect(health.body.geminiConfigured).toBe(true);
       expect(health.body.modelCascade).toEqual([
         'gemini-3.5-flash-lite',
-        'gemini-3.8-flash',
-        'gemini-4-hydrogen',
+        'gemini-2.5-flash-lite',
       ]);
     } finally {
       if (prev === undefined) {
@@ -663,5 +664,54 @@ describe('Evaluation Scenarios 1–7 & Security Hardening Upgrades', () => {
       message: 'third turn exceeds rate limit',
     });
     expect(r3.status).toBe(429);
+
+    // Pre-seeded fast-path serves standard hints and button-only star clicks with 0 LLM calls,
+    // while Turn 3 Understanding Summaries still route through Gemini directly.
+    llmCalls = 0;
+    const tokFast = await initSignedToken(cacheApp);
+    const fastHint = await invokeApi<TutorResponse>(cacheApp, 'POST', '/api/tutor', {
+      stateToken: tokFast,
+      message: 'I need a hint',
+      action: 'hint',
+      low: 0,
+      high: 8,
+    });
+    expect(fastHint.status).toBe(200);
+    expect(fastHint.body.latestTurn.allowedAction).toBe('GIVE_HINT_1');
+    expect(llmCalls).toBe(0);
+
+    const fastStarClick = await invokeApi<TutorResponse>(cacheApp, 'POST', '/api/tutor', {
+      stateToken: fastHint.body.stateToken,
+      message: '',
+      low: 0,
+      high: 8,
+      selectedIndex: 4,
+    });
+    expect(fastStarClick.status).toBe(200);
+    expect(fastStarClick.body.session.turnCount).toBe(1);
+    expect(fastStarClick.body.latestTurn.structured.tutor_message).toContain('23');
+    expect(llmCalls).toBe(0);
+
+    const turn2Custom = await invokeApi<TutorResponse>(cacheApp, 'POST', '/api/tutor', {
+      stateToken: fastStarClick.body.stateToken,
+      message: 'Is low updated to 5 now?',
+      low: 5,
+      high: 8,
+    });
+    expect(turn2Custom.status).toBe(200);
+    expect(turn2Custom.body.session.turnCount).toBe(2);
+    expect(llmCalls).toBe(2);
+
+    const turn3Summary = await invokeApi<TutorResponse>(cacheApp, 'POST', '/api/tutor', {
+      stateToken: turn2Custom.body.stateToken,
+      message: COMPLETE_TRACE,
+      low: 5,
+      high: 5,
+    });
+    expect(turn3Summary.status).toBe(200);
+    expect(turn3Summary.body.session.turnCount).toBe(3);
+    expect(turn3Summary.body.session.status).toBe('ENDED');
+    expect(turn3Summary.body.session.summary).not.toBeNull();
+    expect(llmCalls).toBe(4);
   });
 });

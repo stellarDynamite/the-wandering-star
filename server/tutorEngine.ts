@@ -1,8 +1,4 @@
 import { GoogleGenAI } from '@google/genai';
-import {
-  RESPONSE_CACHE_MAX_ENTRIES,
-  RESPONSE_CACHE_TTL_MS,
-} from '../shared/constants.js';
 import type {
   Classification,
   EngineSource,
@@ -31,13 +27,26 @@ import {
   computeTransition,
   type TransitionPlan,
 } from './stateMachine.js';
+import {
+  BoundedTtlCache,
+  buildTutorCacheKey,
+  type CachedTurnPayload,
+  createPreseededTutorCache,
+} from './tutorCache.js';
+
+export { BoundedTtlCache, createPreseededTutorCache, type CachedTurnPayload };
 
 export const MODEL_CASCADE: readonly Exclude<
   EngineSource,
-  'deterministic-fallback'
->[] = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen'];
+  'gemini-3.8-flash' | 'gemini-4-hydrogen' | 'deterministic-fallback'
+>[] = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 
-const REQUEST_TIMEOUT_MS = 7500;
+const REQUEST_TIMEOUT_MS = 5000;
+const FAST_GEN_CONFIG = {
+  temperature: 0.3,
+  maxOutputTokens: 200,
+  thinkingConfig: { thinkingBudget: 0 },
+} as const;
 
 export interface GenAiClientLike {
   models: {
@@ -67,39 +76,6 @@ export interface LlmAdapter {
   }): Promise<{ output: StructuredTutorOutput; engine: EngineSource }>;
 }
 
-/** Bounded FIFO/TTL cache (max 250 entries, 10-minute TTL). */
-export class BoundedTtlCache<V> {
-  private readonly store = new Map<string, { value: V; expiresAt: number }>();
-
-  constructor(
-    private readonly maxEntries = RESPONSE_CACHE_MAX_ENTRIES,
-    private readonly ttlMs = RESPONSE_CACHE_TTL_MS
-  ) {}
-
-  get(key: string, nowMs = Date.now()): V | null {
-    const entry = this.store.get(key);
-    if (!entry) return null;
-    if (nowMs > entry.expiresAt) {
-      this.store.delete(key);
-      return null;
-    }
-    return entry.value;
-  }
-
-  set(key: string, value: V, nowMs = Date.now()): void {
-    if (this.store.has(key)) this.store.delete(key);
-    if (this.store.size >= this.maxEntries) {
-      const oldestKey = this.store.keys().next().value;
-      if (oldestKey !== undefined) this.store.delete(oldestKey);
-    }
-    this.store.set(key, { value, expiresAt: nowMs + this.ttlMs });
-  }
-
-  get size(): number {
-    return this.store.size;
-  }
-}
-
 let singletonClient: GenAiClientLike | null = null;
 let singletonKey: string | undefined;
 
@@ -117,7 +93,10 @@ function getSingletonGenAiClient(
   return singletonClient;
 }
 
-/** Gemini LLM adapter backed by singleton client and 7500ms timeout cascade. */
+/**
+ * Gemini adapter using a module-level singleton client, Flash-Lite cascade,
+ * minimal-thinking config (`thinkingBudget: 0`), and `maxOutputTokens: 200`.
+ */
 export class GeminiTutorAdapter implements LlmAdapter {
   private readonly client: GenAiClientLike | null;
 
@@ -200,21 +179,16 @@ export class GeminiTutorAdapter implements LlmAdapter {
     try {
       const { data, engine } = await this.callWithCascade(
         async (model, client, signal) => {
-          const config: Record<string, unknown> = {
-            systemInstruction: buildClassifierSystemPrompt(state),
-            responseMimeType: 'application/json',
-            responseSchema: CLASSIFICATION_SCHEMA,
-            temperature: 0.3,
-            maxOutputTokens: 280,
-            abortSignal: signal,
-          };
-          if (model === 'gemini-3.8-flash') {
-            config.thinkingConfig = { thinkingBudget: 0 };
-          }
           const res = await client.models.generateContent({
             model,
             contents: `Classify the sanitized untrusted learner input.\n<untrusted_learner_input>\n${sanitized}\n</untrusted_learner_input>`,
-            config,
+            config: {
+              ...FAST_GEN_CONFIG,
+              systemInstruction: buildClassifierSystemPrompt(state),
+              responseMimeType: 'application/json',
+              responseSchema: CLASSIFICATION_SCHEMA,
+              abortSignal: signal,
+            },
           });
           if (!res.text) throw new Error('Empty classifier response');
           return JSON.parse(res.text) as {
@@ -247,21 +221,16 @@ export class GeminiTutorAdapter implements LlmAdapter {
     try {
       const { data, engine } = await this.callWithCascade(
         async (model, client, signal) => {
-          const config: Record<string, unknown> = {
-            systemInstruction: buildGeneratorSystemPrompt(params),
-            responseMimeType: 'application/json',
-            responseSchema: TUTOR_RESPONSE_SCHEMA,
-            temperature: 0.3,
-            maxOutputTokens: 280,
-            abortSignal: signal,
-          };
-          if (model === 'gemini-3.8-flash') {
-            config.thinkingConfig = { thinkingBudget: 0 };
-          }
           const res = await client.models.generateContent({
             model,
             contents: `Respond following allowed_action="${params.plan.allowedAction}".\n<untrusted_learner_input>\n${sanitized}\n</untrusted_learner_input>`,
-            config,
+            config: {
+              ...FAST_GEN_CONFIG,
+              systemInstruction: buildGeneratorSystemPrompt(params),
+              responseMimeType: 'application/json',
+              responseSchema: TUTOR_RESPONSE_SCHEMA,
+              abortSignal: signal,
+            },
           });
           if (!res.text) throw new Error('Empty generator response');
           return JSON.parse(res.text) as StructuredTutorOutput;
@@ -300,19 +269,13 @@ export class GeminiTutorAdapter implements LlmAdapter {
   }
 }
 
-export interface CachedTurnPayload {
-  plan: TransitionPlan;
-  structured: StructuredTutorOutput;
-  engine: EngineSource;
-  detectedMisconception: string;
-}
-
-/** Processes one tutor turn with bounded TTL caching and deterministic state rules. */
+/** Processes one tutor turn with pre-seeded cache fast-path and deterministic rules. */
 export async function processTutorTurn(params: {
   session: TutorSessionState;
   rawInput: string;
   action?: 'SUBMIT' | 'SHOW_SOLUTION' | 'HINT';
   bounds?: { low: number; high: number };
+  selectedIndex?: number | null;
   adapter: LlmAdapter;
   cache?: BoundedTtlCache<CachedTurnPayload>;
 }): Promise<{
@@ -326,12 +289,21 @@ export async function processTutorTurn(params: {
     rawInput,
     action = 'SUBMIT',
     bounds = { low: 0, high: 8 },
+    selectedIndex = null,
     adapter,
     cache,
   } = params;
 
-  const normalizedAction = sanitizeLearnerInput(rawInput).toLowerCase();
-  const cacheKey = `${session.turnCount}:${bounds.low}:${bounds.high}:${session.hintCount}:${action}:${normalizedAction}`;
+  const normalizedText = sanitizeLearnerInput(rawInput).toLowerCase();
+  const cacheKey = buildTutorCacheKey({
+    turnCount: session.turnCount,
+    low: bounds.low,
+    high: bounds.high,
+    hintsUsed: session.hintCount,
+    selectedIndex,
+    action,
+    normalizedText,
+  });
   const cached = cache?.get(cacheKey);
 
   let plan: TransitionPlan;
@@ -340,7 +312,11 @@ export async function processTutorTurn(params: {
   let detectedMisconception: string;
 
   if (cached) {
-    plan = cached.plan;
+    plan = {
+      ...cached.plan,
+      nextClarificationUsed:
+        session.clarificationUsed || cached.plan.nextClarificationUsed,
+    };
     structured = cached.structured;
     engine = cached.engine;
     detectedMisconception = cached.detectedMisconception;
@@ -381,9 +357,7 @@ export async function processTutorTurn(params: {
 
     const generated = await adapter.generateTurnResponse({
       rawInput:
-        action === 'SHOW_SOLUTION' && !rawInput.trim()
-          ? 'Show Solution'
-          : rawInput,
+        action === 'SHOW_SOLUTION' && !rawInput.trim() ? 'Show Solution' : rawInput,
       state: session,
       plan,
       detectedMisconception,
@@ -435,7 +409,10 @@ export async function processTutorTurn(params: {
       ? '[Requested Show Solution]'
       : action === 'HINT' && !sanitizedDisplay
         ? 'I need a hint'
-        : sanitizedDisplay || '[Empty submission]';
+        : sanitizedDisplay ||
+          (selectedIndex !== null
+            ? `[Inspected Star ${selectedIndex}]`
+            : '[Empty submission]');
 
   const nowIso = new Date().toISOString();
   const updatedMessages = [

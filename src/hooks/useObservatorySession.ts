@@ -149,7 +149,14 @@ export function useObservatorySession(muted: boolean) {
     setIsLoading(true);
     try {
       const token = await ensureToken();
-      const payload = await submitTurn({ stateToken: token, message: messageText, action: 'SUBMIT', low: lowIdx, high: highIdx });
+      const payload = await submitTurn({
+        stateToken: token,
+        message: messageText,
+        action: 'SUBMIT',
+        low: lowIdx,
+        high: highIdx,
+        selectedIndex: selectedIdx,
+      });
       setSession(payload.session);
       setStateToken(payload.stateToken);
       if (payload.session.status === 'ENDED') setInput('');
@@ -169,7 +176,13 @@ export function useObservatorySession(muted: boolean) {
     setIsLoading(true);
     try {
       const token = await ensureToken();
-      const payload = await submitTurn({ stateToken: token, message: 'I need a hint', action: 'hint', low: lowIdx, high: highIdx });
+      const payload = await submitTurn({
+        stateToken: token,
+        message: 'I need a hint',
+        action: 'hint',
+        low: lowIdx,
+        high: highIdx,
+      });
       setSession(payload.session);
       setStateToken(payload.stateToken);
       setHintHighlightIdx(lowIdx <= highIdx ? Math.floor((lowIdx + highIdx) / 2) : null);

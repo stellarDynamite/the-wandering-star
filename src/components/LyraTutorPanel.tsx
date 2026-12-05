@@ -34,9 +34,10 @@ const ACTION_LABELS: Record<AllowedAction, string> = {
 };
 
 const ENGINE_LABELS: Record<EngineSource, { label: string; isFallback: boolean }> = {
+  'gemini-3.5-flash-lite': { label: 'Gemini 3.5 Flash Lite', isFallback: false },
+  'gemini-2.5-flash-lite': { label: 'Gemini 2.5 Flash Lite', isFallback: false },
   'gemini-3.8-flash': { label: 'Gemini 3.8 Flash', isFallback: false },
   'gemini-4-hydrogen': { label: 'Gemini 4 Hydrogen', isFallback: false },
-  'gemini-3.5-flash-lite': { label: 'Gemini 3.5 Flash Lite', isFallback: false },
   'deterministic-fallback': { label: '[Fallback Mode]', isFallback: true },
 };
 

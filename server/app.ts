@@ -8,6 +8,7 @@ import {
   createSignedInitialSession,
   isValidMonotonicStep,
   normalizeSearchBounds,
+  normalizeSelectedIndex,
   securityHeadersMiddleware,
   signStateToken,
   verifyStateToken,
@@ -16,6 +17,7 @@ import { getMaxHintsAllowed } from './stateMachine.js';
 import {
   BoundedTtlCache,
   type CachedTurnPayload,
+  createPreseededTutorCache,
   GeminiTutorAdapter,
   type LlmAdapter,
   MODEL_CASCADE,
@@ -33,7 +35,7 @@ export interface CreateAppOptions {
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
   const adapter = options.adapter ?? new GeminiTutorAdapter();
-  const cache = options.cache ?? new BoundedTtlCache<CachedTurnPayload>();
+  const cache = options.cache ?? createPreseededTutorCache();
   const limiter = createRateLimiter(options.rateLimitMax);
 
   app.use(securityHeadersMiddleware);
@@ -120,12 +122,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
             : 'SUBMIT';
       const rawInput = typeof body.message === 'string' ? body.message : '';
       const bounds = normalizeSearchBounds(body.low, body.high);
+      const selectedIndex = normalizeSelectedIndex(body.selectedIndex);
 
       const result = await processTutorTurn({
         session: verifiedSession,
         rawInput,
         action,
         bounds,
+        selectedIndex,
         adapter,
         cache,
       });

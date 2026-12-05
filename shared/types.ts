@@ -25,6 +25,7 @@ export type RunStatus = 'ACTIVE' | 'ENDED';
 
 export type EngineSource =
   | 'gemini-3.5-flash-lite'
+  | 'gemini-2.5-flash-lite'
   | 'gemini-3.8-flash'
   | 'gemini-4-hydrogen'
   | 'deterministic-fallback';
@@ -98,6 +99,7 @@ export interface TutorRequest {
   action?: TutorActionType;
   low?: number;
   high?: number;
+  selectedIndex?: number | null;
 }
 
 export interface InitRunResponse {

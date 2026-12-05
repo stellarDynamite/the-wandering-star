@@ -16,6 +16,7 @@ export async function submitTurn(params: {
   action?: TutorActionType;
   low?: number;
   high?: number;
+  selectedIndex?: number | null;
 }): Promise<TutorResponse> {
   const payload: TutorRequest = {
     stateToken: params.stateToken,
@@ -23,6 +24,7 @@ export async function submitTurn(params: {
     action: params.action,
     low: params.low,
     high: params.high,
+    selectedIndex: params.selectedIndex,
   };
 
   const res = await fetch('/api/tutor', {
