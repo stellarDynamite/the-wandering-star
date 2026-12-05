@@ -1,19 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { containsPrematureAnswerLeak } from '../server/geminiService.js';
+import { containsPrematureAnswerLeak } from '../server/prompts.js';
+import {
+  createRateLimiter,
+  createSignedInitialSession,
+  detectExplicitShowSolutionPhrase,
+  detectPromptInjection,
+  isValidMonotonicStep,
+  sanitizeLearnerInput,
+  signStateToken,
+  verifyStateToken,
+} from '../server/security.js';
 import {
   buildRunSummary,
   computeTransition,
   createInitialSession,
-  detectExplicitShowSolutionPhrase,
-  detectPromptInjection,
   getMaxHintsAllowed,
-  sanitizeLearnerInput,
 } from '../server/stateMachine.js';
-import {
-  createSignedInitialSession,
-  signStateToken,
-  verifyStateToken,
-} from '../server/stateToken.js';
+import { BoundedTtlCache } from '../server/tutorEngine.js';
+import { RESPONSE_CACHE_TTL_MS, TOKEN_TTL_MS } from '../shared/constants.js';
 
 describe('State Machine, HMAC Tokens & Security Guards', () => {
   it('enforces max 2 hints by default and max 1 hint after Turn 1 clarification', () => {
@@ -172,5 +176,45 @@ describe('State Machine, HMAC Tokens & Security Guards', () => {
     expect(summary?.solutionRevealed).toBe(false);
     expect(summary?.workedSolution).toBeNull();
     expect(summary?.nextStepRecommendation).toContain('25');
+  });
+
+  it('enforces timingSafeEqual tampering, exp TTL rejection, monotonic steps, rate limiter, and BoundedTtlCache', () => {
+    const now = 1_700_000_000_000;
+    const baseSession = createInitialSession('sec-1');
+    const token = signStateToken(baseSession, now);
+
+    // Valid before expiry
+    expect(verifyStateToken(token, now + 1000)).not.toBeNull();
+    // Expired after TOKEN_TTL_MS
+    expect(verifyStateToken(token, now + TOKEN_TTL_MS + 1)).toBeNull();
+    // Different-length signature fails timingSafeEqual safely
+    const [payload, sig] = token.split('.');
+    expect(verifyStateToken(`${payload}.${sig.slice(0, -4)}`)).toBeNull();
+
+    // Monotonic turn validation rejects skipping turnCount > +1 or reverting to active
+    const turn1 = { ...baseSession, turnCount: 1 };
+    const turn3 = { ...baseSession, turnCount: 3 };
+    const ended = { ...baseSession, turnCount: 1, status: 'ENDED' as const };
+    expect(isValidMonotonicStep(baseSession, turn1)).toBe(true);
+    expect(isValidMonotonicStep(baseSession, turn3)).toBe(false);
+    expect(isValidMonotonicStep(ended, turn1)).toBe(false);
+
+    // Per-IP sliding window rate limiter
+    const limiter = createRateLimiter(2, 60_000);
+    expect(limiter.check('10.0.0.1', now)).toBe(true);
+    expect(limiter.check('10.0.0.1', now + 100)).toBe(true);
+    expect(limiter.check('10.0.0.1', now + 200)).toBe(false);
+    expect(limiter.check('10.0.0.2', now + 200)).toBe(true);
+    expect(limiter.check('10.0.0.1', now + 60_001)).toBe(true);
+
+    // Bounded FIFO/TTL cache
+    const cache = new BoundedTtlCache<string>(2, RESPONSE_CACHE_TTL_MS);
+    cache.set('k1', 'v1', now);
+    cache.set('k2', 'v2', now);
+    expect(cache.get('k1', now + 50)).toBe('v1');
+    cache.set('k3', 'v3', now); // Evicts k1 (FIFO max 2)
+    expect(cache.size).toBe(2);
+    expect(cache.get('k1', now + 50)).toBeNull();
+    expect(cache.get('k2', now + RESPONSE_CACHE_TTL_MS + 1)).toBeNull();
   });
 });

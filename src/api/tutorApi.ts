@@ -1,5 +1,6 @@
-import type { InitRunResponse, TurnResponsePayload } from '../types';
+import type { InitRunResponse, TutorActionType, TutorRequest, TutorResponse } from '../../shared/types';
 
+/** Fetch a fresh signed run token and initial tutor session from the backend. */
 export async function fetchInitialRun(): Promise<InitRunResponse> {
   const res = await fetch('/api/tutor');
   if (!res.ok) {
@@ -8,24 +9,36 @@ export async function fetchInitialRun(): Promise<InitRunResponse> {
   return (await res.json()) as InitRunResponse;
 }
 
+/** Submit a learner attempt, hint request, or solution reveal along with optional search bounds. */
 export async function submitTurn(params: {
   stateToken: string;
   message: string;
-  action?: 'SUBMIT' | 'SHOW_SOLUTION' | 'hint';
-}): Promise<TurnResponsePayload> {
+  action?: TutorActionType;
+  low?: number;
+  high?: number;
+}): Promise<TutorResponse> {
+  const payload: TutorRequest = {
+    stateToken: params.stateToken,
+    message: params.message,
+    action: params.action,
+    low: params.low,
+    high: params.high,
+  };
+
   const res = await fetch('/api/tutor', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
+    body: JSON.stringify(payload),
   });
 
-  const data = await res.json();
+  const data = (await res.json()) as Partial<TutorResponse> & { error?: string };
   if (!res.ok) {
-    throw new Error(data?.error || 'Failed to submit attempt');
+    throw new Error(data.error || 'Failed to submit attempt');
   }
-  return data as TurnResponsePayload;
+  return data as TutorResponse;
 }
 
+/** Request a stateless reset returning a brand-new signed session token. */
 export async function resetRun(): Promise<InitRunResponse> {
   const res = await fetch('/api/tutor', {
     method: 'POST',

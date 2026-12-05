@@ -9,7 +9,7 @@
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite",
     "build": "tsc --noEmit && tsc -p tsconfig.server.json && vite build",
-    "start": "NODE_ENV=production node dist-server/index.js",
+    "start": "NODE_ENV=production node dist-server/server/index.js",
     "test": "vitest run",
     "test:watch": "vitest"
   },

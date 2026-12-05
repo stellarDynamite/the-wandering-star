@@ -1,30 +1,43 @@
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import express, { type Express, type Request, type Response } from 'express';
+import { MAX_TURNS } from '../shared/constants.js';
+import type { TutorRequest, TutorResponse } from '../shared/types.js';
 import { CONCEPT_CARD } from './conceptCard.js';
 import {
-  GeminiTutorAdapter,
-  MODEL_CASCADE,
-  processTutorTurn,
-  type LlmAdapter,
-} from './geminiService.js';
-import {
+  createRateLimiter,
   createSignedInitialSession,
+  isValidMonotonicStep,
+  normalizeSearchBounds,
+  securityHeadersMiddleware,
   signStateToken,
   verifyStateToken,
-} from './stateToken.js';
-import type { TurnRequestBody, TurnResponsePayload } from './types.js';
+} from './security.js';
+import { getMaxHintsAllowed } from './stateMachine.js';
+import {
+  BoundedTtlCache,
+  type CachedTurnPayload,
+  GeminiTutorAdapter,
+  type LlmAdapter,
+  MODEL_CASCADE,
+  processTutorTurn,
+} from './tutorEngine.js';
 
 export interface CreateAppOptions {
   adapter?: LlmAdapter;
   serveStatic?: boolean;
+  rateLimitMax?: number;
+  cache?: BoundedTtlCache<CachedTurnPayload>;
 }
 
+/** Creates the hardened Express API application. */
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
   const adapter = options.adapter ?? new GeminiTutorAdapter();
+  const cache = options.cache ?? new BoundedTtlCache<CachedTurnPayload>();
+  const limiter = createRateLimiter(options.rateLimitMax);
 
-  app.use(express.json({ limit: '64kb' }));
+  app.use(securityHeadersMiddleware);
+  app.use(express.json({ limit: '10kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     const hasKey = Boolean(
@@ -46,13 +59,11 @@ export function createApp(options: CreateAppOptions = {}): Express {
       array: CONCEPT_CARD.array,
       target: CONCEPT_CARD.target,
       algorithmSteps: CONCEPT_CARD.algorithmSteps,
-      requiredExplanationPoints: CONCEPT_CARD.requiredExplanationPoints,
     });
   });
 
   const handleInitOrReset = (_req: Request, res: Response) => {
-    const { session, stateToken } = createSignedInitialSession();
-    res.json({ session, stateToken });
+    res.json(createSignedInitialSession());
   };
 
   app.get('/api/tutor', handleInitOrReset);
@@ -61,23 +72,25 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   const handleTutorTurn = async (req: Request, res: Response) => {
     try {
-      const body = (req.body ?? {}) as TurnRequestBody;
+      const body = (req.body ?? {}) as TutorRequest;
+      const normalized =
+        typeof body.action === 'string' ? body.action.toUpperCase() : 'SUBMIT';
 
-      if (body.action === 'RESET') {
+      if (normalized === 'RESET') {
         handleInitOrReset(req, res);
         return;
       }
 
-      // Strictly verify cryptographic HMAC-SHA256 stateToken; never trust raw client counters
       const verifiedSession = verifyStateToken(body.stateToken);
       if (!verifiedSession) {
-        res.status(400).json({
-          error: 'Invalid State Token',
-        });
+        res.status(400).json({ error: 'Invalid State Token' });
         return;
       }
 
-      if (verifiedSession.status === 'ENDED' || verifiedSession.turnCount >= 3) {
+      if (
+        verifiedSession.status === 'ENDED' ||
+        verifiedSession.turnCount >= MAX_TURNS
+      ) {
         res.status(409).json({
           error: 'This run has already ended. Please start a new run.',
           session: verifiedSession,
@@ -86,67 +99,64 @@ export function createApp(options: CreateAppOptions = {}): Express {
         return;
       }
 
-      const normalizedAction =
-        typeof body.action === 'string' ? body.action.toUpperCase() : 'SUBMIT';
-
-      if (normalizedAction === 'HINT') {
-        const { getMaxHintsAllowed } = await import('./stateMachine.js');
-        if (verifiedSession.hintCount >= getMaxHintsAllowed(verifiedSession.clarificationUsed)) {
-          res.status(409).json({
-            error: 'Hint limit reached for this run.',
-            session: verifiedSession,
-            stateToken: body.stateToken,
-          });
-          return;
-        }
+      if (
+        normalized === 'HINT' &&
+        verifiedSession.hintCount >=
+          getMaxHintsAllowed(verifiedSession.clarificationUsed)
+      ) {
+        res.status(409).json({
+          error: 'Hint limit reached for this run.',
+          session: verifiedSession,
+          stateToken: body.stateToken,
+        });
+        return;
       }
 
       const action =
-        normalizedAction === 'SHOW_SOLUTION'
+        normalized === 'SHOW_SOLUTION'
           ? 'SHOW_SOLUTION'
-          : normalizedAction === 'HINT'
+          : normalized === 'HINT'
             ? 'HINT'
             : 'SUBMIT';
       const rawInput = typeof body.message === 'string' ? body.message : '';
+      const bounds = normalizeSearchBounds(body.low, body.high);
 
       const result = await processTutorTurn({
         session: verifiedSession,
         rawInput,
         action,
+        bounds,
         adapter,
+        cache,
       });
 
-      const nextStateToken = signStateToken(result.updatedSession);
+      if (!isValidMonotonicStep(verifiedSession, result.updatedSession)) {
+        res.status(400).json({ error: 'Invalid state transition' });
+        return;
+      }
 
-      const payload: TurnResponsePayload = {
+      const payload: TutorResponse = {
         session: result.updatedSession,
-        stateToken: nextStateToken,
+        stateToken: signStateToken(result.updatedSession),
         latestTurn: {
           allowedAction: result.plan.allowedAction,
           structured: result.structured,
           engine: result.engine,
         },
       };
-
       res.json(payload);
-    } catch (err) {
-      console.error(
-        '[API /api/tutor] Unexpected error:',
-        err instanceof Error ? err.message : 'Unknown error'
-      );
+    } catch {
       res.status(500).json({
         error: 'Unable to process turn right now. Please try again.',
       });
     }
   };
 
-  app.post('/api/tutor', handleTutorTurn);
-  app.post('/api/chat', handleTutorTurn);
+  app.post('/api/tutor', (req, res, next) => limiter.middleware(req, res, next), handleTutorTurn);
+  app.post('/api/chat', (req, res, next) => limiter.middleware(req, res, next), handleTutorTurn);
 
   if (options.serveStatic !== false && process.env.NODE_ENV === 'production') {
-    const __filename = fileURLToPath(import.meta.url);
-    const __dirname = path.dirname(__filename);
-    const clientDistDir = path.resolve(__dirname, '..', 'dist');
+    const clientDistDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(clientDistDir));
     app.get('*', (req: Request, res: Response, next) => {
       if (req.path.startsWith('/api/')) {

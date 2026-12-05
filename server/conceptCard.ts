@@ -1,10 +1,16 @@
-import type { WorkedStep } from './types.js';
+import {
+  STAR_FREQUENCIES,
+  TARGET_FREQUENCY,
+  TARGET_INDEX,
+} from '../shared/constants.js';
+import type { WorkedStep } from '../shared/types.js';
 
+/** Ground-truth Binary Search Concept Card used as the sole grading source. */
 export const CONCEPT_CARD = {
   title: 'Binary Search on a Sorted Array',
-  array: [3, 8, 12, 17, 23, 31, 38, 42, 56] as const,
-  target: 31,
-  targetIndex: 5,
+  array: STAR_FREQUENCIES,
+  target: TARGET_FREQUENCY,
+  targetIndex: TARGET_INDEX,
   middleElementsInspected: [23, 38, 31] as const,
   absentExtensionTarget: 25,
   algorithmSteps: [
@@ -14,13 +20,6 @@ export const CONCEPT_CARD = {
     'If arr[mid] < target, discard left half by setting low = mid + 1.',
     'If arr[mid] > target, discard right half by setting high = mid - 1.',
     'Repeat steps 2–5 while low <= high.',
-  ] as const,
-  requiredExplanationPoints: [
-    'Initial bounds: low = 0 and high = 8.',
-    'Iteration 1: mid = 4 (arr[4] = 23), 31 > 23 so set low = 5.',
-    'Iteration 2: mid = 6 (arr[6] = 38), 31 < 38 so set high = 5.',
-    'Iteration 3: mid = 5 (arr[5] = 31), target matches at index 5.',
-    'Final result: found at index 5 after inspecting 3 middle elements (23, 38, 31).',
   ] as const,
   workedSolution: [
     {
@@ -55,6 +54,7 @@ export const CONCEPT_CARD = {
     'Target 31 is found at index 5 after inspecting 3 middle elements: 23 (index 4), 38 (index 6), and 31 (index 5).',
 } as const;
 
+/** Formats the worked 3-iteration solution as concise Markdown bullets. */
 export function formatWorkedSolutionMarkdown(): string {
   const lines = CONCEPT_CARD.workedSolution.map(
     (s) =>
