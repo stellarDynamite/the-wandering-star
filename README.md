@@ -4,48 +4,49 @@
 
 ---
 
-## Core Gameplay & Pedagogy
+## 1. Chosen Vertical
 
-- **Interactive 9-Star Sky Console**: Players explore `[3, 8, 12, 17, 23, 31, 38, 42, 56]` (indices `0..8`) to isolate **Target Star `31`**. Active bounds glow as **Burning Stars**, while eliminated halves crystallize into **Frozen Stars**—paired with a live **Astral Calculation Card**, visual midpoint hint highlights (`"✨ Check Me!"` + floating clue card), and Lyra's **Rekindle** mistake-recovery loop (`🔥 Rekindle Last Frozen Stars` / `🔥 Rekindle All Stars`).
-- **Socratic 3-Turn / 2-Hint Dialogue**: Powered by **Google Gemini** (`gemini-3.8-flash` primary with `gemini-4-hydrogen` and `gemini-3.5-flash-lite` cascade, an `8000ms` per-request abort timeout, and a clearly badged `[Fallback Mode]` deterministic evaluator if Gemini is unreachable).
-- **Deterministic Understanding Summary**: Ends every run with an application-enforced Understanding Label (`Demonstrated Understanding`, `Developing`, or `Getting Started`), evidence-based rationale, a 3-step trace table (`low`, `high`, `mid`, `Array[mid]`), a halving vs. linear scan efficiency comparison, and 1 personalized Next-Step recommendation.
+**Interactive AI Learning Companion / Socratic Algorithm Tutor** — `SIGNAL 31: The Wandering Star` teaches learners how Binary Search works through guided inquiry, visual experimentation, and targeted feedback rather than giving away direct answers.
 
 ---
 
-## Security & Guardrails
+## 2. Approach and Logic
 
-- **Stateless HMAC-SHA256 `stateToken`**: All turn counts (`3` max), hint limits (`2` max, or `1` after a Turn-1 clarification), and run status are signed server-side via `crypto.createHmac('sha256', process.env.STATE_SECRET || 'promptwars-default-secret')` and verified on every `/api/tutor` request—preventing client-side tampering (`400 Invalid State Token`).
-- **Prompt Injection & Output-Leak Guardrails**: Learner input is stripped of invisible/control Unicode characters and `<` / `>` XML delimiters, wrapped in `<untrusted_learner_input>` tags, and checked against injection/breakout patterns before LLM classification. Responses are inspected server-side to block premature answer leaks (`index 5`, `high = 5`, `mid = 5`, or full 3-iteration traces) during active hints.
-- **Server-Only Key Isolation**: `GEMINI_API_KEY` and `STATE_SECRET` are loaded strictly via `process.env` on the backend and never exposed in client code or `dist/`.
+- **Concept-Card-Grounded Socratic Loop**: Every run centers on `[3, 8, 12, 17, 23, 31, 38, 42, 56]` (0-indexed) with target `31`, enforcing a strict **3-turn maximum** and **2-hint maximum** (capped at **1 hint** if a neutral clarifying question or ambiguous fragment is handled on Turn 1).
+- **Burning vs. Frozen Star Mechanics & Rekindle Recovery**: Active indices (`low .. high`) glow as **Burning Stars**, while eliminated halves freeze into **Frozen Stars**, paired with a live **Astral Calculation Card** (`floor((low + high) / 2)`). If a learner freezes the wrong half or submits an incomplete trace while the run is active, **Rekindle** (`🔥 Rekindle Last Frozen Stars` / `🔥 Rekindle All Stars`) restores prior bounds without spending a turn.
+- **Misconception & Gap Detection**: Classifies learner attempts (`CORRECT`, `PARTIAL`, `INCORRECT`, `CLARIFICATION_NEEDED`, `AMBIGUOUS_FRAGMENT`, `OFF_TOPIC`, `PROMPT_INJECTION`, `SHOW_SOLUTION`), catches Linear Search explanations or missing bound updates, and computes deterministic Understanding Labels (`Demonstrated Understanding`, `Developing`, or `Getting Started`).
+- **Stateless HMAC-SHA256 `stateToken`**: Turn counts, hint budgets, clarification state, and conversation history are cryptographically signed server-side (`crypto.createHmac('sha256', process.env.STATE_SECRET || 'promptwars-default-secret')`) and verified on every request, preventing client-side spoofing (`400 Invalid State Token`).
 
 ---
 
-## Tech Stack
+## 3. How the Solution Works
 
-- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, SVG + Web Audio low-pass synthesizer (`750Hz` with `🔊 / 🔇` toggle)
-- **Backend & Serverless**: Node.js + Express (`server/app.ts`) with native Vercel serverless entrypoints (`api/tutor.ts`, `api/[...path].ts`)
-- **AI Integration**: `@google/genai` (`gemini-3.8-flash` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite`)
-- **Testing**: Vitest
+- **Frontend (React + TypeScript + Tailwind CSS)**:
+  - **View 1 (Story Hook)** introduces Lyra (*Apprentice Stargazer*) and Frequency `31` before entering **View 2 (9-Star Console & AI Tutor)**.
+  - **Visual Hints & End-of-Run Summary**: Clicking **`✦ Hints (X/2)`** pulses `"✨ Check Me!"` over the current midpoint star and opens a floating clue card; completing a run renders the **Understanding Summary** with the Understanding Label, `3 checks via halving vs. 6 checks via linear scan` comparison, 3-step trace table, and Next-Step recommendation.
+  - **Accessibility**: Semantic landmarks, keyboard navigation (`Escape` to close modals, `Cmd/Ctrl + Enter` to submit), `role="dialog"` / `aria-modal` / `aria-label` attributes, focusable controls, and high-contrast circular value cores.
+- **Backend (`/api/tutor` — Node.js / Express & Vercel Serverless)**:
+  - Powered by `@google/genai` cascading `gemini-3.8-flash` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite` (with an `8000ms` per-request abort timeout and a `[Fallback Mode]` deterministic evaluator if Gemini is unreachable).
+  - **Security & Guardrails**: Strips invisible/control Unicode characters and `<` / `>` XML delimiters, wraps learner text in `<untrusted_learner_input>` tags, and runs a server-side output-leak guardrail blocking premature reveals (`index 5`, `high = 5`, `mid = 5`, or full 3-step traces) during active hints.
+- **Automated Verification (`Vitest`)**: 27 unit and integration tests covering all evaluation scenarios, HMAC tampering rejection, XML breakout prompt injection defense, model cascade fallback, and output-leak interception.
+
+---
+
+## 4. Assumptions Made
+
+- **Fixed Practice Problem Scope**: The tutor is grounded exclusively in the sorted array `[3, 8, 12, 17, 23, 31, 38, 42, 56]` with target `31` per the Concept Card specification.
+- **Indexing & Midpoint Convention**: Assumes 0-based indexing (`0..8`) and integer floor midpoint calculation `mid = Math.floor((low + high) / 2)`.
+- **Stateless Client Session Persistence**: Assumes single-session state persists in the client via the server-signed HMAC `stateToken` (no external database required for serverless deployment).
+- **Environment Configuration**: Assumes `GEMINI_API_KEY` and `STATE_SECRET` are provided server-side in `.env` (or hosting environment variables); if `GEMINI_API_KEY` is missing or exhausted, `[Fallback Mode]` keeps the tutor functional deterministically.
 
 ---
 
 ## Quick Local Setup
 
-1. Install dependencies:
-   ```bash
-   npm install
-   ```
-2. Configure environment variables:
-   ```bash
-   cp .env.example .env
-   # Add your GEMINI_API_KEY and STATE_SECRET in .env
-   ```
-3. Run the local app (Express API on `:3001` + Vite client on `:5173`):
-   ```bash
-   npm run dev
-   ```
-4. Run the automated verification suite (27 unit & integration tests) and production build:
-   ```bash
-   npm test
-   npm run build
-   ```
+```bash
+npm install
+cp .env.example .env   # Set GEMINI_API_KEY and STATE_SECRET
+npm run dev            # Runs Express API (:3001) and Vite client (:5173)
+npm test               # Runs the 27-test Vitest verification suite
+npm run build          # Builds production client (dist/) and server (dist-server/)
+```

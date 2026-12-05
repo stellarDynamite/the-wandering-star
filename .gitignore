@@ -6,3 +6,7 @@ dist-server/
 *.log
 .DS_Store
 coverage/
+*.mp4
+*.mov
+*.zip
+*.tar.gz
